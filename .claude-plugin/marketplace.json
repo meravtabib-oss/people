@@ -1,0 +1,14 @@
+{
+  "name": "upwind-people",
+  "description": "Upwind People (HR) team plugins for Claude Code.",
+  "owner": {
+    "name": "Upwind People Team"
+  },
+  "plugins": [
+    {
+      "name": "upwind-people",
+      "source": "./",
+      "description": "Upwind People (HR) team plugin \u2014 Comeet API, recruiting and people-management skills and tools."
+    }
+  ]
+}

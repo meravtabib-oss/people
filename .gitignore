@@ -1,0 +1,9 @@
+# Secrets and local data — never commit candidate or employee data
+.env
+*.env
+data/
+exports/
+*.xlsx
+*.csv
+__pycache__/
+.DS_Store

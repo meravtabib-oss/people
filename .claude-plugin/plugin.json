@@ -1,0 +1,10 @@
+{
+  "name": "upwind-people",
+  "version": "0.1.0",
+  "description": "Upwind People (HR) team plugin — Comeet API access, recruiting and people-management skills, and supporting tools.",
+  "author": {
+    "name": "Upwind People Team",
+    "email": "merav.tabib@upwind.io"
+  },
+  "keywords": ["hr", "people", "recruiting", "comeet", "upwind"]
+}
