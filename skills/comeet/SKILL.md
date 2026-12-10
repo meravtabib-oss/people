@@ -134,7 +134,7 @@ Visibility is one of `All` / `Managers/Recruiters` / `Recruiters`. Default to `R
 
 | Error | Meaning / what to do |
 |---|---|
-| `Missing Comeet credentials` | `.env` is missing or empty. Tell the user to copy `.env.example` to `~/.comeet-tool/.env` (or `.env` in their clone of the repo) and fill in `COMEET_API_KEY` and `COMEET_SECRET`. |
+| `Missing Comeet credentials` | `.env` is missing or empty. Run `comeet setup` to see what's missing. If the user has a filled-in env file, install it with `comeet setup --from <path>`. Otherwise tell them to copy `.env.example`, fill in `COMEET_API_KEY` and `COMEET_SECRET`, and give you its path. |
 | HTTP 401 | The key or secret is wrong or expired. Check `.env`. |
 | `no_permission` (403) | The key lacks that permission. Permission changes only take effect after a Comeet admin **revokes and re-enables** the integration. |
 | `not_found` / `candidate_not_found` (404) | Wrong uid. Look it up again. For an ID copied from the UI, use `--real-id`. |

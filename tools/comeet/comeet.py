@@ -24,7 +24,7 @@ Usage:
     python3 comeet.py --help | <resource> --help | <resource> <action> --help
 
 Resources: positions, openings, candidates, notes, conversations,
-questionnaires, audit-logs, get (raw read), whoami, selftest.
+questionnaires, audit-logs, get (raw read), whoami, setup, selftest.
 
 API docs: https://developers.comeet.com/reference/recruiting-api-overview
 """
@@ -97,26 +97,33 @@ def parse_env_file(path):
     return values
 
 
-ENV_FILE_CANDIDATES = (REPO_ROOT / ".env", Path.home() / ".comeet-tool" / ".env")
+HOME_ENV_FILE = Path.home() / ".comeet-tool" / ".env"
+ENV_FILE_CANDIDATES = (REPO_ROOT / ".env", HOME_ENV_FILE)
+# Where chat apps put uploaded files (claude.ai sandbox), searched by `setup`.
+UPLOAD_DIRS = (Path("/mnt/user-data/uploads"), Path("/mnt/data"), Path.cwd())
+CREDENTIAL_KEYS = ("COMEET_API_KEY", "COMEET_SECRET", "COMEET_BASE_URL", "COMEET_ACTOR_NAME")
 
 
 def find_env_file():
     if os.environ.get("COMEET_ENV_FILE"):
         return os.environ["COMEET_ENV_FILE"]
-    for candidate in ENV_FILE_CANDIDATES:
-        if candidate.is_file():
+    existing = [c for c in ENV_FILE_CANDIDATES if c.is_file()]
+    # prefer a file that actually holds credentials, so an unrelated .env doesn't shadow it
+    for candidate in existing:
+        if parse_env_file(candidate).get("COMEET_API_KEY"):
             return str(candidate)
-    return str(ENV_FILE_CANDIDATES[0])
+    return str(existing[0] if existing else HOME_ENV_FILE)
 
 
 def load_config():
     env_file = find_env_file()
     config = parse_env_file(env_file)
-    for key in ("COMEET_API_KEY", "COMEET_SECRET", "COMEET_BASE_URL", "COMEET_ACTOR_NAME"):
-        if os.environ.get(key):
-            config[key] = os.environ[key]
+    from_env = [key for key in CREDENTIAL_KEYS if os.environ.get(key)]
+    for key in from_env:
+        config[key] = os.environ[key]
     config.setdefault("COMEET_BASE_URL", DEFAULT_BASE_URL)
     config["_env_file"] = env_file
+    config["_from_environment"] = from_env
     return config
 
 
@@ -203,7 +210,14 @@ class Comeet:
                 continue
             if status >= 400:
                 raise _api_error(method, url, status, raw)
-            return json.loads(raw) if raw else {}
+            if not raw:
+                return {}
+            try:
+                return json.loads(raw)
+            except ValueError:
+                raise ComeetError("Comeet returned a web page instead of data for {} {} (HTTP {}). "
+                                  "This usually means a temporary block after too many requests; "
+                                  "wait a few minutes and try again.".format(method, url, status), status)
 
     def list_all(self, path, params=None, max_items=DEFAULT_MAX_ITEMS):
         items, truncated = [], False
@@ -295,6 +309,12 @@ def csv_list(value):
     return [v.strip() for v in value.split(",") if v.strip()] if value else None
 
 
+def include_param(value):
+    """Comeet reads `include` as one comma-separated value; repeated keys keep only the last one."""
+    items = csv_list(value)
+    return ",".join(items) if items else None
+
+
 def to_bool(value):
     if value is None:
         return None
@@ -369,8 +389,8 @@ def get_client():
     cfg = load_config()
     if not cfg.get("COMEET_API_KEY") or not cfg.get("COMEET_SECRET"):
         raise ComeetError(
-            "Missing Comeet credentials. Copy .env.example to {} (or ~/.comeet-tool/.env) "
-            "and fill in COMEET_API_KEY and COMEET_SECRET.".format(cfg["_env_file"])
+            "Missing Comeet credentials (looked in {}). Run `comeet.py setup` to see what's missing, "
+            "or `comeet.py setup --from <your .env file>` to install one.".format(cfg["_env_file"])
         )
     return Comeet(cfg["COMEET_API_KEY"], cfg["COMEET_SECRET"], cfg["COMEET_BASE_URL"])
 
@@ -456,7 +476,7 @@ def cmd_positions_list(a):
 
 
 def cmd_positions_get(a):
-    emit(get_client().request("GET", "positions/{}".format(a.uid), {"include": csv_list(a.include)}), a.pretty)
+    emit(get_client().request("GET", "positions/{}".format(a.uid), {"include": include_param(a.include)}), a.pretty)
 
 
 def _position_fields(a, body):
@@ -552,7 +572,7 @@ def cmd_candidates_list(a):
 def cmd_candidates_get(a):
     headers = {"IDENTIFIER-TYPE": "REAL_ID"} if a.real_id else None
     result = get_client().request("GET", "candidates/{}".format(a.uid),
-                                  {"include": csv_list(a.include)}, headers=headers)
+                                  {"include": include_param(a.include)}, headers=headers)
     emit(result, a.pretty)
 
 
@@ -670,6 +690,69 @@ def cmd_whoami(a):
     }, True)
 
 
+def find_uploaded_env_files():
+    """Small files in the upload folders that look like a Comeet env file (paths only)."""
+    found = []
+    for folder in UPLOAD_DIRS:
+        if not folder.is_dir():
+            continue
+        for p in sorted(folder.iterdir()):
+            try:
+                if p.is_file() and p.stat().st_size < 64 * 1024 and parse_env_file(p).get("COMEET_API_KEY"):
+                    found.append(str(p))
+            except (OSError, UnicodeDecodeError):
+                continue
+    return found
+
+
+def cmd_setup(a):
+    """Report credential status, or install an uploaded env file. Never prints secret values."""
+    if not a.source:
+        cfg = load_config()
+        ok = bool(cfg.get("COMEET_API_KEY") and cfg.get("COMEET_SECRET"))
+        emit({
+            "configured": ok,
+            "env_file": cfg["_env_file"] if Path(cfg["_env_file"]).is_file() else None,
+            "from_environment_variables": cfg["_from_environment"],
+            "COMEET_API_KEY": "set" if cfg.get("COMEET_API_KEY") else "missing",
+            "COMEET_SECRET": "set" if cfg.get("COMEET_SECRET") else "missing",
+            "base_url": cfg["COMEET_BASE_URL"],
+            "uploaded_env_files": [] if ok else find_uploaded_env_files(),
+        }, True)
+        return EXIT_OK if ok else EXIT_ERROR
+
+    source = Path(a.source).expanduser()
+    if not source.is_file():
+        raise ComeetError("File not found: {}".format(source))
+    values = parse_env_file(source)
+    missing = [k for k in ("COMEET_API_KEY", "COMEET_SECRET") if not values.get(k)]
+    if missing:
+        raise ComeetError("{} has no value for: {}".format(source.name, ", ".join(missing)))
+
+    # keep only the Comeet keys, so unrelated secrets in the uploaded file aren't copied
+    content = "".join("{}={}\n".format(k, values[k]) for k in CREDENTIAL_KEYS if values.get(k))
+    target = Path(os.environ.get("COMEET_ENV_FILE") or HOME_ENV_FILE)
+    if target.is_file() and target.read_text(encoding="utf-8") != content and not a.force:
+        raise ComeetError("{} already exists with different values. Re-run with --force to replace it."
+                          .format(target))
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    target.chmod(0o600)
+
+    result = {"saved": True, "env_file": str(target),
+              "keys": [k for k in CREDENTIAL_KEYS if values.get(k)]}
+    rc = EXIT_OK
+    if not a.no_verify:
+        try:
+            get_client().request("GET", "positions", {"status": "open"})
+            result["verified"] = True
+        except ComeetError as e:
+            result.update(verified=False, error=str(e))
+            rc = EXIT_ERROR
+    emit(result, True)
+    return rc
+
+
 # ---------------------------------------------------------------- selftest
 
 def cmd_selftest(a):
@@ -780,6 +863,28 @@ def cmd_selftest(a):
             _TRANSPORT = fake([(500, {"status": 500, "error": "x", "message": "boom"}), (200, {})])
             rc = quiet(["notes", "create", "--candidate", "c1", "--text", "hi", "--confirm"])
             check("write: no retry on 5xx", rc == EXIT_ERROR and len(calls) == 1)
+
+            # setup installs only the Comeet keys, private, and won't silently overwrite
+            upload = Path(d) / "comeet.env"
+            upload.write_text("COMEET_API_KEY=k1\nCOMEET_SECRET=s1\nOTHER_TOKEN=zzz\n")
+            target = Path(d) / "installed" / ".env"
+            os.environ["COMEET_ENV_FILE"] = str(target)
+            rc = quiet(["setup", "--from", str(upload), "--no-verify"])
+            saved = target.read_text() if target.is_file() else ""
+            check("setup: installs env file", rc == 0 and "COMEET_SECRET=s1" in saved)
+            check("setup: drops unrelated keys", "OTHER_TOKEN" not in saved)
+            check("setup: file is private (600)", target.is_file() and (target.stat().st_mode & 0o777) == 0o600)
+            upload.write_text("COMEET_API_KEY=k2\nCOMEET_SECRET=s2\n")
+            rc = quiet(["setup", "--from", str(upload), "--no-verify"])
+            check("setup: no overwrite without --force", rc == EXIT_ERROR and "k1" in target.read_text())
+            rc = quiet(["setup", "--from", str(upload), "--no-verify", "--force"])
+            check("setup: --force replaces", rc == 0 and "k2" in target.read_text())
+            upload.write_text("COMEET_API_KEY=k3\n")
+            check("setup: rejects missing secret", quiet(["setup", "--from", str(upload), "--no-verify"]) == EXIT_ERROR)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                main(["setup"])
+            check("setup: status hides values", "s2" not in out.getvalue() and '"configured": true' in out.getvalue())
     finally:
         _TRANSPORT = saved_transport
         for k, v in saved_env.items():
@@ -1011,6 +1116,14 @@ def build_parser():
 
     p = res.add_parser("whoami", parents=[common], help="check credentials and connectivity")
     p.set_defaults(func=cmd_whoami)
+
+    p = res.add_parser("setup", parents=[common],
+                       help="show credential status, or install an uploaded .env file (--from)")
+    p.add_argument("--from", dest="source", metavar="PATH",
+                   help="env file to install as ~/.comeet-tool/.env (or COMEET_ENV_FILE)")
+    p.add_argument("--force", action="store_true", help="replace an existing env file with different values")
+    p.add_argument("--no-verify", action="store_true", help="skip the connectivity check after saving")
+    p.set_defaults(func=cmd_setup)
 
     p = res.add_parser("selftest", parents=[common], help="offline self-checks (no network)")
     p.set_defaults(func=cmd_selftest)

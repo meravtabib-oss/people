@@ -16,9 +16,22 @@ skills/                # Upwind HR skills (auto-discovered)
   pipeline-review/     # recruiting status summary from Comeet
   candidate-brief/     # one-page brief before an interview / debrief
   job-description/     # draft a JD in Upwind's voice for Comeet
+  people-email-router/ # route CVs from the "People Email" position to the open position they fit
 tools/                 # scripts behind the skills
   comeet/comeet.py     # Comeet API tool (stdlib Python, dry-run by default)
+  comeet/cv_router.py  # People Email CV router helper (used by people-email-router)
+skill-packages/        # standalone .skill builds (for claude.ai / ~/.claude/skills)
+  comeet/              # SKILL.md + setup guide + env template; script copied in from tools/
+  build.py             # python3 skill-packages/build.py  ->  dist/comeet.skill
 ```
+
+### Standalone `comeet.skill`
+
+For people who use claude.ai, or who don't install the plugin, run
+`python3 skill-packages/build.py` to build `dist/comeet.skill` (git-ignored) and share that file.
+It bundles `tools/comeet/comeet.py`, so rebuild it after you change the script. The setup guide
+inside it, [skill-packages/comeet/references/setup.md](skill-packages/comeet/references/setup.md),
+explains how to create and upload the `comeet.env` credentials file.
 
 ### Comeet support
 
@@ -77,6 +90,7 @@ Requirements: `python3` 3.9+ (preinstalled on macOS). No other dependencies.
 | "Recruiting pipeline review for R&D" / "סטטוס גיוס" | `pipeline-review` |
 | "Brief me on Dana Levi before tomorrow's interview" | `candidate-brief` |
 | "Write a JD for a Product Designer, Tel Aviv" | `job-description` |
+| "תעבירי את קורות החיים מ-People Email" / "what's waiting for review?" | `people-email-router` (moves clear matches on its own) |
 
 You can also call a skill directly, for example `/upwind-people:pipeline-review R&D`.
 
@@ -86,7 +100,8 @@ You can also call a skill directly, for example `/upwind-people:pipeline-review 
   The description decides when Claude uses the skill, so list real trigger phrases
   (English and Hebrew).
 - **New tool:** see [tools/README.md](tools/README.md).
-- **Before pushing changes to the Comeet tool:** run `python3 tools/comeet/comeet.py selftest`.
+- **Before pushing changes to the Comeet tool:** run `python3 tools/comeet/comeet.py selftest`
+  and `python3 tools/comeet/cv_router_selftest.py`.
   It works offline and checks auth, the delete block and the dry-run step.
 - **Data safety:** never commit candidate or employee data, exports or secrets (`.env`).
 - Bump `version` in `.claude-plugin/plugin.json` when you ship changes.
